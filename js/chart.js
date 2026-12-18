@@ -9,12 +9,13 @@ export const panels = symptoms => [
   { name: 'Belastung', get: e => load(e), max: 9, bars: true },
   ...symptoms.map(y => ({ name: y.name, get: e => e?.sym?.[y.id], max: 10 })),
 ];
-export function chart(byDate, list, from, to, onselect) {
+export function chart(byDate, list, from, to, events, onselect) {
   const days = range(from, to), W = 360, L = 22, R = 8, H = 62, GAP = 30, top = 26, step = (W - L - R) / days.length;
   const height = top + list.length * (H + GAP) - 4, x = i => L + (i + .5) * step;
   const svg = s('svg', { viewBox: `0 0 ${W} ${height}`, class: 'chart', role: 'img', 'aria-label': `Verlauf vom ${fmtShort(from)} bis ${fmtShort(to)}. Alle Werte stehen unten in der Liste.` });
   const bottom = top + list.length * (H + GAP) - GAP;
   days.forEach((d, i) => { if (byDate.get(d)?.crash) svg.append(s('rect', { class: 'crash', x: L + i * step, y: top, width: step + .3, height: bottom - top })); });
+  for (const d of new Set(events.map(e => e.date))) { const i = days.indexOf(d); if (i >= 0) svg.append(s('line', { class: 'event', x1: x(i), x2: x(i), y1: top, y2: bottom })); }
   list.forEach((p, n) => {
     const y0 = top + n * (H + GAP), y = v => y0 + H - v / p.max * H;
     svg.append(s('text', { x: L, y: y0 - 6, class: 'name' }, p.name));

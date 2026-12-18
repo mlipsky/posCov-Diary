@@ -10,7 +10,7 @@ export function el(tag, props = {}, ...kids) {
   n.append(...kids.flat().filter(k => k !== null && k !== undefined && k !== false));
   return n;
 }
-export const button = (text, onclick, cls = '') => el('button', { type: 'button', className: cls, onclick }, text);
+export const button = (text, onclick, cls = '') => el('button', { type: 'button', className: cls, onclick }, ...[text].flat());
 
 let uid = 0;
 /**
@@ -72,7 +72,7 @@ export function say(text) {
 /** Öffnet ein Fenster. build(close) liefert den Inhalt. */
 export function dialog(title, build) {
   const d = document.getElementById('dialog');
-  d.replaceChildren(el('h2', { id: 'dt' }, title), ...[build(() => d.close())].flat());
+  d.replaceChildren(el('h2', { id: 'dt' }, title), ...[build(() => d.close())].flat().filter(Boolean));
   d.setAttribute('aria-labelledby', 'dt');
   if (!d.open) d.showModal();
 }

@@ -1,9 +1,10 @@
 import { el, button, slider, choice, field, parseNumber, say, dialog, confirmBox, offerFile } from './ui.js';
 import { openStore, memoryStore, MAX_SYMPTOMS, DEFAULTS } from './store.js';
-import { today, addDays, diffDays, isDate, fmtLong, fmtDay, fmtFull, iso } from './dates.js';
-import { LEVELS, ACTS, hasContent, load, num, summarize, de } from './stats.js';
+import { today, addDays, diffDays, isDate, fmtLong, fmtDay, fmtShort, fmtFull, iso } from './dates.js';
+import { LEVELS, ACTS, hasContent, load, num, summarize, previous, comparable, de } from './stats.js';
+import { medsIn, medEvents, medLabel } from './meds.js';
 import { chart, panels } from './chart.js';
-import { encrypt, decrypt, merge, csv } from './backup.js';
+import { encrypt, decrypt, merge, mergeMeds, csv } from './backup.js';
 import { buildReport } from './report.js';
 import { demoData } from './demo.js';
 
@@ -57,7 +58,7 @@ function viewToday() {
     el('section', {}, el('h2', {}, 'Aktivität'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
     el('details', { open: more }, el('summary', {}, 'Mehr eintragen'),
       el('div', { className: 'pair' }, field('Schlaf in Stunden', numberInput(e.sleepH, 0, 24, 'decimal', v => save(date, { sleepH: v }))), field('Ruhepuls', numberInput(e.pulse, 20, 250, 'numeric', v => save(date, { pulse: v })))),
-      field('Medikamente oder Besonderes', el('textarea', { rows: 2, maxLength: 500, value: e.med || '', oninput: ev => save(date, { med: ev.target.value || undefined }) }), 'Änderungen, Termine, Infekte. Steht im Arztbericht.'),
+      field('Besonderes', el('textarea', { rows: 2, maxLength: 500, value: e.med || '', oninput: ev => save(date, { med: ev.target.value || undefined }) }), 'Termine, Infekte, einmalige Medikamente. Steht im Arztbericht. Dauerhafte Medikamente trägst du unter „Mehr“ ein.'),
       field('Notiz', el('textarea', { rows: 3, maxLength: 5000, value: e.note || '', oninput: ev => save(date, { note: ev.target.value || undefined }) }), 'Nur für dich, außer du nimmst sie in den Bericht auf.')),
     due ? el('section', { className: 'notice' }, el('p', {}, age === null ? 'Es gibt noch kein Backup.' : `Das letzte Backup ist ${age} Tage alt.`), button('Backup machen', backupDialog)) : null,
     el('div', { className: 'foot' }, field('Anderen Tag öffnen', picker), hasContent(e) ? button('Eintrag dieses Tages löschen', () => confirmBox('Eintrag löschen?', `Alle Angaben vom ${fmtFull(date)} werden gelöscht. Das lässt sich nicht rückgängig machen.`, 'Löschen', async () => { byDate.delete(date); await store.removeEntry(date).catch(failed); render(); }), 'link') : null),
@@ -71,18 +72,21 @@ function viewHistory() {
   const head = [el('h1', {}, 'Verlauf'), seg([[14, '14 Tage'], [30, '30 Tage'], [90, '90 Tage']], span, v => { span = v; render(false); }, 'Zeitraum')];
   if (!list.length) return [...head, el('p', { className: 'blank' }, 'In diesem Zeitraum gibt es noch keine Einträge. Nach ein paar Tagen siehst du hier den Verlauf.')];
   const ps = panels(activeSymptoms()).filter((p, i) => i < 3 || list.some(e => num(p.get(e))));
+  const events = medEvents(settings.meds, from, to, addDays);
   const read = el('div', { className: 'readout', 'aria-live': 'polite' });
   const open = d => { day = d; view = 'heute'; render(); };
-  const c = chart(byDate, ps, from, to, d => {
+  const c = chart(byDate, ps, from, to, events, d => {
     const e = byDate.get(d);
     read.replaceChildren(el('div', { className: 'row' }, el('strong', {}, fmtDay(d) + (e?.crash ? ' · Crash' : '')), button('Öffnen', () => open(d), 'link')),
-      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'));
+      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'), ...events.filter(v => v.date === d).map(v => el('p', {}, v.text)));
   });
   c.select(list[0].date);
   const row = e => el('tr', {}, el('th', { scope: 'row' }, button(fmtDay(e.date), () => open(e.date), 'link')), el('td', {}, de(e.energy)), el('td', {}, de(e.sleepQ)), el('td', {}, de(load(e))), el('td', {}, e.crash ? 'ja' : ''));
   const body = el('tbody', {}, list.slice(0, 10).map(row));
   const all = list.length > 10 ? button(`Alle ${list.length} Einträge zeigen`, () => { body.replaceChildren(...list.map(row)); all.remove(); }) : null;
   return [...head, read, el('p', { className: 'legend' }, el('span', { className: 'swatch' }), 'Crash-Tag. Tippe in das Diagramm, um einen Tag zu sehen.'), c.svg,
+    events.length ? el('p', { className: 'legend' }, el('span', { className: 'dash' }), 'Medikament geändert') : null,
+    events.length ? el('ul', { className: 'events' }, events.map(v => el('li', {}, el('span', {}, fmtShort(v.date)), el('span', {}, v.text)))) : null,
     el('p', { className: 'hint' }, 'Belastung ist die Summe aus körperlicher, geistiger und sozialer Aktivität, je 0 bis 3. Sieh dir die ein bis drei Tage vor einem Crash an. Ein zeitlicher Zusammenhang ist noch kein Beweis.'),
     el('table', {}, el('thead', {}, el('tr', {}, ['Tag', 'Energie', 'Schlaf', 'Belastung', 'Crash'].map(t => el('th', { scope: 'col' }, t)))), body), all];
 }
@@ -93,13 +97,16 @@ function viewReport() {
   const r = reportState, box = el('div', { className: 'preview' });
   const refresh = () => {
     if (!isDate(r.from) || !isDate(r.to) || r.from > r.to || diffDays(r.from, r.to) > 730) { box.replaceChildren(el('p', {}, 'Bitte einen Zeitraum von höchstens zwei Jahren wählen, bei dem „von“ vor „bis“ liegt.')); make.disabled = true; return; }
-    const s = summarize(byDate, settings.symptoms, r.from, r.to); make.disabled = !s.filled;
-    const rows = [['Tage eingetragen', `${s.filled} von ${s.total}`], ['Crash-Tage', `${s.crashDays} in ${s.phases.length} ${s.phases.length === 1 ? 'Phase' : 'Phasen'}`], ['Energie im Mittel', de(s.energy.avg)], ['Schlafqualität im Mittel', de(s.sleepQ.avg)], ...s.symptoms.map(x => [`${x.name} im Mittel`, de(x.avg)])];
-    box.replaceChildren(...(s.filled ? [el('dl', {}, rows.map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, b))))] : [el('p', {}, 'In diesem Zeitraum gibt es keine Einträge.')]));
+    const s = summarize(byDate, settings.symptoms, r.from, r.to), b = previous(byDate, settings.symptoms, r.from, r.to); make.disabled = !s.filled;
+    const pct = x => `${x.filled ? Math.round(x.crashDays / x.filled * 100) : 0} %`;
+    const avg = (now, old) => [de(now.avg), b.usable && comparable(now, old) ? `davor ${de(old.avg)}` : ''];
+    const rows = [['Tage eingetragen', `${s.filled} von ${s.total}`], ['Crash-Tage', `${s.crashDays} (${pct(s)})`, b.usable ? `davor ${pct(b)}` : ''], ['Energie im Mittel', ...avg(s.energy, b.energy)], ['Schlafqualität im Mittel', ...avg(s.sleepQ, b.sleepQ)], ...s.symptoms.map(x => [`${x.name} im Mittel`, ...avg(x, b.symptoms.find(y => y.id === x.id))])];
+    box.replaceChildren(...(s.filled ? [el('dl', {}, rows.map(([t, v, old]) => el('div', {}, el('dt', {}, t), el('dd', {}, v, old ? el('span', { className: 'before' }, ` · ${old}`) : null)))),
+      el('p', { className: 'hint' }, b.usable ? `„Davor“ sind die ${b.total} Tage vor diesem Zeitraum, ${b.filled} davon eingetragen. Crash-Tage in Prozent der eingetragenen Tage.` : `Für einen Vergleich mit den ${b.total} Tagen davor gibt es noch zu wenige Einträge.`)] : [el('p', {}, 'In diesem Zeitraum gibt es keine Einträge.')]));
   };
   const make = button('PDF erstellen', () => {
     try {
-      const blob = buildReport({ sum: summarize(byDate, settings.symptoms, r.from, r.to), byDate, name: r.name.trim(), everyday: settings.everyday, withNotes: r.withNotes });
+      const blob = buildReport({ sum: summarize(byDate, settings.symptoms, r.from, r.to), prev: previous(byDate, settings.symptoms, r.from, r.to), meds: medsIn(settings.meds, r.from, r.to), events: medEvents(settings.meds, r.from, r.to, addDays), byDate, name: r.name.trim(), everyday: settings.everyday, withNotes: r.withNotes });
       offerFile(blob, `Verlaufsbericht ${r.from} bis ${r.to}.pdf`, 'Der Bericht ist nicht verschlüsselt. Teile ihn nur mit Personen, die ihn sehen sollen.');
     } catch (e) { console.error(e); say('Der Bericht konnte nicht erstellt werden.'); }
   }, 'primary wide');
@@ -141,12 +148,49 @@ function restoreDialog() {
         await store.putEntries(list); list.forEach(e => byDate.set(e.date, e));
         const known = new Set(settings.symptoms.map(s => s.id)); let room = MAX_SYMPTOMS - activeSymptoms().length;
         const added = d.symptoms.filter(s => !known.has(s.id)).map(s => s.hidden || room-- > 0 ? s : { ...s, hidden: true });
-        await saveSettings({ symptoms: [...settings.symptoms, ...added], everyday: settings.everyday || d.everyday, setupDone: true });
+        await saveSettings({ symptoms: [...settings.symptoms, ...added], meds: mergeMeds(settings.meds, d.meds), everyday: settings.everyday || d.everyday, setupDone: true });
         close(); render(); say(list.length === 1 ? '1 Tag übernommen.' : `${list.length} Tage übernommen.`);
       } catch (e) { err.textContent = e.message || 'Das hat nicht geklappt.'; go.disabled = false; }
     }, 'primary');
     return [el('p', {}, 'Vorhandene Einträge bleiben erhalten. Gibt es einen Tag doppelt, gilt die zuletzt geänderte Fassung.'), field('Backup-Datei', f), field('Passwort', p), err, el('div', { className: 'actions' }, button('Abbrechen', close), go)];
   });
+}
+
+// --- Medikamente ---
+const putMeds = async list => { await saveSettings({ meds: list }); render(false); };
+function medDialog(med) {
+  dialog(med ? 'Medikament bearbeiten' : 'Medikament hinzufügen', close => {
+    const name = el('input', { type: 'text', maxLength: 60, value: med?.name || '', autocomplete: 'off' }), dose = el('input', { type: 'text', maxLength: 60, value: med?.dose || '', autocomplete: 'off' });
+    const from = el('input', { type: 'date', value: med?.from || '' }), to = el('input', { type: 'date', value: med?.to || '' }), err = el('p', { className: 'error', role: 'alert' });
+    const ok = async () => {
+      if (!name.value.trim()) { err.textContent = 'Bitte einen Namen eintragen.'; name.focus(); return; }
+      if (from.value && to.value && from.value > to.value) { err.textContent = 'Der letzte Tag liegt vor dem Beginn.'; return; }
+      const m = { id: med?.id || newId(), name: name.value.trim(), dose: dose.value.trim(), from: from.value, to: to.value, updated: Date.now() };
+      close(); await putMeds(med ? settings.meds.map(x => x.id === m.id ? m : x) : [...settings.meds, m]);
+    };
+    return [field('Name', name), field('Dosis', dose, 'Zum Beispiel 5 mg morgens'), field('Seit', from, 'Leer lassen, wenn du es nicht mehr weißt.'), field('Letzter Tag', to, 'Leer lassen, solange du es nimmst.'), err,
+      med && !med.to ? button('Neue Dosis eintragen', () => doseDialog(med), 'wide') : null,
+      el('div', { className: 'actions' }, button('Abbrechen', close), button('Speichern', ok, 'primary')),
+      med ? button('Aus der Liste löschen', () => confirmBox('Medikament löschen?', `${medLabel(med)} verschwindet auch aus Verlauf und Berichten. Hast du es nur abgesetzt, trag stattdessen den letzten Tag ein.`, 'Löschen', () => putMeds(settings.meds.filter(x => x.id !== med.id))), 'link') : null];
+  });
+}
+function doseDialog(med) {
+  dialog(`${med.name}: neue Dosis`, close => {
+    const dose = el('input', { type: 'text', maxLength: 60, autocomplete: 'off' }), from = el('input', { type: 'date', value: today() }), err = el('p', { className: 'error', role: 'alert' });
+    return [el('p', {}, `Bisher: ${med.dose || 'ohne Angabe'}`), field('Neue Dosis', dose), field('Ab', from), err, el('div', { className: 'actions' }, button('Abbrechen', close), button('Speichern', async () => {
+      if (!dose.value.trim()) { err.textContent = 'Bitte die neue Dosis eintragen.'; return; }
+      if (!isDate(from.value) || (med.from && from.value <= med.from)) { err.textContent = 'Das Datum muss nach dem bisherigen Beginn liegen.'; return; }
+      const t = Date.now(); close();
+      await putMeds([...settings.meds.map(x => x.id === med.id ? { ...x, to: addDays(from.value, -1), updated: t } : x), { id: newId(), name: med.name, dose: dose.value.trim(), from: from.value, to: '', updated: t }]);
+    }, 'primary'))];
+  });
+}
+function medSection() {
+  const now = today(), all = medsIn(settings.meds, '0000-01-01', '9999-12-31'), past = all.filter(m => m.to && m.to < now), current = all.filter(m => !past.includes(m));
+  const span = m => [m.from ? `${m.from > now ? 'ab' : 'seit'} ${fmtFull(m.from)}` : 'Beginn unbekannt', m.to ? `bis ${fmtFull(m.to)}` : ''].filter(Boolean).join(', ');
+  const item = m => button([medLabel(m), el('span', {}, span(m))], () => medDialog(m), 'med');
+  return el('section', {}, el('h2', {}, 'Medikamente'), el('p', { className: 'hint' }, 'Einmal eintragen reicht. Änderungen erscheinen im Verlauf und im Arztbericht.'), current.map(item), button('Medikament hinzufügen', () => medDialog(), 'wide'),
+    past.length ? el('details', {}, el('summary', {}, `Beendet (${past.length})`), past.map(item)) : null);
 }
 
 // --- Einstellungen ---
@@ -161,6 +205,7 @@ function viewMore() {
       act.map(s => el('div', { className: 'edit' }, el('input', { type: 'text', value: s.name, maxLength: 40, 'aria-label': 'Name der Beschwerde', onchange: e => { const n = e.target.value.trim(); if (n) set(s.id, { name: n }); else e.target.value = s.name; } }), button('Ausblenden', async () => { await set(s.id, { hidden: true }); render(false); }))),
       act.length < MAX_SYMPTOMS ? el('div', { className: 'edit' }, add, button('Hinzufügen', addIt)) : null,
       hidden.length ? el('details', {}, el('summary', {}, `Ausgeblendet (${hidden.length})`), hidden.map(s => el('div', { className: 'edit' }, el('span', {}, s.name), button('Einblenden', async () => { if (activeSymptoms().length >= MAX_SYMPTOMS) { say(`Höchstens ${MAX_SYMPTOMS} gleichzeitig.`); return; } await set(s.id, { hidden: false }); render(false); })))) : null),
+    medSection(),
     el('section', {}, el('h2', {}, 'Backup'), el('p', {}, settings.lastBackup ? `Letztes Backup: ${new Date(settings.lastBackup).toLocaleDateString('de-DE')}` : 'Noch kein Backup gemacht.'),
       el('p', { className: 'hint' }, 'Die Einträge liegen nur auf diesem Gerät. Wird die App oder werden die Safari-Daten gelöscht, sind sie ohne Backup weg.'),
       el('div', { className: 'stack' }, button('Backup machen', backupDialog, 'primary'), button('Backup einspielen', restoreDialog),

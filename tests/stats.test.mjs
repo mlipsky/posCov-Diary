@@ -1,8 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { load, crashPhases, summarize, hasContent } from '../js/stats.js';
+import { previous, comparable, load, crashPhases, summarize, hasContent } from '../js/stats.js';
 import { addDays, range, isDate } from '../js/dates.js';
-import { encrypt, decrypt, merge, csv } from '../js/backup.js';
+import { encrypt, decrypt, merge, mergeMeds, csv } from '../js/backup.js';
+import { medsIn, medEvents } from '../js/meds.js';
 import { cleanEntry } from '../js/store.js';
 const m = l => new Map(l.map(e => [e.date, e]));
 test('Datum über Zeitumstellung und Jahreswechsel', () => {
@@ -37,3 +38,19 @@ test('Import verwirft ungültige Werte', () => {
   assert.deepEqual(cleanEntry({ date: '2026-01-01', energy: 99, sym: { a: '<b>', b: 2 }, boese: 1 }), { date: '2026-01-01', sym: { b: 2 }, act: {}, updated: 0 });
 });
 test('CSV: Formeln werden entschärft', () => assert.match(csv([{ date: '2026-01-01', note: '=1+1' }], []), /"'=1\+1"/));
+test('Vergleich: gleich langer Zeitraum davor, nur mit genug Einträgen', () => {
+  const l = range('2026-01-01', '2026-01-20').map((date, i) => ({ date, energy: i < 10 ? 6 : 4 }));
+  const p = previous(m(l), [], '2026-01-11', '2026-01-20');
+  assert.deepEqual([p.from, p.to, p.energy.avg, p.usable], ['2026-01-01', '2026-01-10', 6, true]);
+  assert.ok(!previous(m(l.slice(7)), [], '2026-01-11', '2026-01-20').usable);
+  assert.ok(!comparable({ n: 10 }, undefined)); assert.ok(!comparable({ n: 10 }, { n: 4 }));
+});
+test('Medikamente: Dosisänderung, Ende, unbekannter Beginn', async () => {
+  const l = [{ id: 'a', name: 'X', dose: '5 mg', from: '2026-01-02', to: '2026-01-09' }, { id: 'b', name: 'X', dose: '10 mg', from: '2026-01-10', to: '2026-01-15' }, { id: 'c', name: 'Y', dose: '', from: '', to: '' }];
+  assert.deepEqual(medEvents(l, '2026-01-01', '2026-01-31', addDays).map(e => e.text), ['X 5 mg begonnen', 'X: 5 mg → 10 mg', 'X 10 mg, letzter Tag']);
+  assert.deepEqual(medsIn(l, '2026-01-16', '2026-01-31').map(x => x.id), ['c']);
+  const t = await encrypt([], { symptoms: [], meds: l, everyday: '' }, 'geheim123');
+  assert.equal((await decrypt(t, 'geheim123')).meds.length, 3);
+  const alt = await encrypt([], { symptoms: [], everyday: '' }, 'geheim123'); assert.deepEqual((await decrypt(alt, 'geheim123')).meds, []);
+  assert.equal(mergeMeds([{ id: 'a', dose: '1', updated: 2 }], [{ id: 'a', dose: '2', updated: 1 }])[0].dose, '1');
+});

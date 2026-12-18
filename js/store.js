@@ -1,7 +1,7 @@
 // Speicher: IndexedDB auf diesem Gerät. Es gibt bewusst keinen Server.
 import { isDate } from './dates.js';
 const DB = 'tagebuch-eintraege';
-export const DEFAULTS = { symptoms: [], theme: 'auto', setupDone: false, lastBackup: null, everyday: '' };
+export const DEFAULTS = { symptoms: [], meds: [], theme: 'auto', setupDone: false, lastBackup: null, everyday: '' };
 export const MAX_SYMPTOMS = 5;
 
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -47,3 +47,5 @@ export function cleanEntry(e) {
 }
 export const cleanSymptoms = l => (Array.isArray(l) ? l : []).filter(s => s && ID.test(s.id) && typeof s.name === 'string' && s.name.trim())
   .map(s => ({ id: s.id, name: s.name.trim().slice(0, 40), hidden: !!s.hidden }));
+export const cleanMeds = l => (Array.isArray(l) ? l : []).filter(m => m && ID.test(m.id) && typeof m.name === 'string' && m.name.trim())
+  .map(m => ({ id: m.id, name: m.name.trim().slice(0, 60), dose: (text(m.dose, 60) ?? '').trim(), from: isDate(m.from) ? m.from : '', to: isDate(m.to) ? m.to : '', updated: within(m.updated, 0, 1e14) ?? 0 }));
