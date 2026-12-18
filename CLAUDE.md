@@ -1,0 +1,9 @@
+# Regeln für dieses Projekt
+
+- Nie echte Einträge, Namen oder Diagnosen ins Repo, in Tests, Commits oder Issues. Nur erfundene Daten (`js/demo.js`).
+- Keine Server, kein Tracking, keine externen Skripte oder Schriften. Die Content-Security-Policy in `index.html` nicht lockern.
+- Bedienung muss auch an sehr schlechten Tagen gehen: ein Eintrag in etwa einer Minute, große Tippflächen, keine Animationen, alles freiwillig.
+- Keine Angabe ist etwas anderes als 0. Leere Werte nie mit 0 oder 5 füllen.
+- Bestehende Einträge müssen nach jedem Update lesbar bleiben. Bei Änderungen am Datenformat `cleanEntry` in `js/store.js` und den Backup-Import mitziehen.
+- Texte auf Deutsch, per Du, kurz. Keine medizinischen Schlüsse oder Ratschläge in der App.
+- Zielgerät ist ein iPhone (Safari, Homescreen-App). Nach Änderungen `npm test` und die Ansicht `?demo=1` bei 375 px prüfen.

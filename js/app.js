@@ -1,0 +1,211 @@
+import { el, button, slider, choice, field, parseNumber, say, dialog, confirmBox, offerFile } from './ui.js';
+import { openStore, memoryStore, MAX_SYMPTOMS, DEFAULTS } from './store.js';
+import { today, addDays, diffDays, isDate, fmtLong, fmtDay, fmtFull, iso } from './dates.js';
+import { LEVELS, ACTS, hasContent, load, num, summarize, de } from './stats.js';
+import { chart, panels } from './chart.js';
+import { encrypt, decrypt, merge, csv } from './backup.js';
+import { buildReport } from './report.js';
+import { demoData } from './demo.js';
+
+const demo = new URLSearchParams(location.search).get('demo') === '1';
+const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+const main = document.getElementById('main');
+let store, settings, byDate, view = 'heute', day = today(), lastToday = day, span = 30, reportState = null;
+
+const activeSymptoms = () => settings.symptoms.filter(s => !s.hidden);
+const sorted = () => [...byDate.values()].sort((a, b) => a.date < b.date ? -1 : 1);
+const failed = e => { console.error(e); say('Speichern hat nicht geklappt. Bitte die App neu öffnen.'); };
+const saveSettings = patch => { Object.assign(settings, patch); return store.putSettings(settings).catch(failed); };
+let persistAsked = false;
+function save(date, patch) {
+  const e = { date, ...byDate.get(date), ...patch, updated: Date.now() };
+  for (const k of Object.keys(e)) if (e[k] === undefined) delete e[k];
+  if (!persistAsked && !demo) { persistAsked = true; navigator.storage?.persist?.().catch(() => {}); }
+  if (hasContent(e)) { byDate.set(date, e); store.putEntries([e]).catch(failed); }
+  else { byDate.delete(date); store.removeEntry(date).catch(failed); }
+}
+const saveIn = (date, group, key, v) => { const g = { ...byDate.get(date)?.[group] }; if (v === undefined) delete g[key]; else g[key] = v; save(date, { [group]: g }); };
+const theme = () => { if (settings.theme === 'auto') delete document.documentElement.dataset.theme; else document.documentElement.dataset.theme = settings.theme; };
+
+// --- Eintragen ---
+function numberInput(value, min, max, mode, oninput) {
+  const i = el('input', { type: 'text', inputMode: mode, value: num(value) ? de(value, 2) : '', autocomplete: 'off' });
+  i.addEventListener('input', () => { const v = parseNumber(i.value, min, max); i.setAttribute('aria-invalid', v === null); if (v !== null) oninput(v); });
+  i.addEventListener('blur', () => { if (parseNumber(i.value, min, max) === null) say(`Bitte eine Zahl von ${min} bis ${max} eintragen.`); });
+  return i;
+}
+function viewToday() {
+  const date = day, e = byDate.get(date) || {}, isToday = date === today();
+  const go = d => { day = d; render(); };
+  const picker = el('input', { type: 'date', value: date, max: today(), 'aria-label': 'Anderen Tag wählen', onchange: ev => { if (isDate(ev.target.value) && ev.target.value <= today()) go(ev.target.value); } });
+  const next = button('›', () => go(addDays(date, 1)), 'round'); next.disabled = isToday; next.setAttribute('aria-label', 'Nächster Tag');
+  const prev = button('‹', () => go(addDays(date, -1)), 'round'); prev.setAttribute('aria-label', 'Vorheriger Tag');
+  const more = !!(num(e.sleepH) || num(e.pulse) || e.med || e.note);
+  const syms = activeSymptoms();
+  const age = settings.lastBackup ? diffDays(iso(new Date(settings.lastBackup)), today()) : null;
+  const due = !demo && byDate.size >= 7 && (age === null || age >= 14);
+  return [
+    el('header', { className: 'day' }, prev, el('div', { className: 'daytitle' }, el('h1', {}, isToday ? 'Heute' : fmtLong(date)), isToday ? el('p', {}, fmtLong(date)) : button('Zu heute', () => go(today()), 'link')), next),
+    el('section', {},
+      slider({ label: 'Energie', low: 'leer', high: 'voll', value: e.energy, onchange: v => save(date, { energy: v }) }),
+      choice({ label: 'Crash', cls: 'crashchoice', options: [[false, 'Nein'], [true, 'Ja']], value: e.crash, onchange: v => save(date, { crash: v }) }),
+      el('p', { className: 'hint' }, 'An schlechten Tagen reichen diese zwei Angaben. Alles wird sofort gespeichert.')),
+    el('section', {}, el('h2', {}, 'Schlaf'), slider({ label: 'Qualität der letzten Nacht', low: 'schlecht', high: 'erholsam', value: e.sleepQ, onchange: v => save(date, { sleepQ: v }) })),
+    el('section', {}, el('h2', {}, 'Beschwerden'), syms.map(s => slider({ label: s.name, low: 'keine', high: 'sehr stark', value: e.sym?.[s.id], onchange: v => saveIn(date, 'sym', s.id, v) })),
+      syms.length ? null : button('Beschwerden festlegen', () => { view = 'mehr'; render(); })),
+    el('section', {}, el('h2', {}, 'Aktivität'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
+    el('details', { open: more }, el('summary', {}, 'Mehr eintragen'),
+      el('div', { className: 'pair' }, field('Schlaf in Stunden', numberInput(e.sleepH, 0, 24, 'decimal', v => save(date, { sleepH: v }))), field('Ruhepuls', numberInput(e.pulse, 20, 250, 'numeric', v => save(date, { pulse: v })))),
+      field('Medikamente oder Besonderes', el('textarea', { rows: 2, maxLength: 500, value: e.med || '', oninput: ev => save(date, { med: ev.target.value || undefined }) }), 'Änderungen, Termine, Infekte. Steht im Arztbericht.'),
+      field('Notiz', el('textarea', { rows: 3, maxLength: 5000, value: e.note || '', oninput: ev => save(date, { note: ev.target.value || undefined }) }), 'Nur für dich, außer du nimmst sie in den Bericht auf.')),
+    due ? el('section', { className: 'notice' }, el('p', {}, age === null ? 'Es gibt noch kein Backup.' : `Das letzte Backup ist ${age} Tage alt.`), button('Backup machen', backupDialog)) : null,
+    el('div', { className: 'foot' }, field('Anderen Tag öffnen', picker), hasContent(e) ? button('Eintrag dieses Tages löschen', () => confirmBox('Eintrag löschen?', `Alle Angaben vom ${fmtFull(date)} werden gelöscht. Das lässt sich nicht rückgängig machen.`, 'Löschen', async () => { byDate.delete(date); await store.removeEntry(date).catch(failed); render(); }), 'link') : null),
+  ];
+}
+
+// --- Verlauf ---
+const seg = (options, value, onpick, label) => el('div', { className: 'seg', role: 'group', 'aria-label': label }, options.map(([v, t]) => { const b = button(t, () => onpick(v)); b.setAttribute('aria-pressed', v === value); return b; }));
+function viewHistory() {
+  const to = today(), from = addDays(to, 1 - span), list = sorted().filter(e => e.date >= from && e.date <= to).reverse();
+  const head = [el('h1', {}, 'Verlauf'), seg([[14, '14 Tage'], [30, '30 Tage'], [90, '90 Tage']], span, v => { span = v; render(false); }, 'Zeitraum')];
+  if (!list.length) return [...head, el('p', { className: 'blank' }, 'In diesem Zeitraum gibt es noch keine Einträge. Nach ein paar Tagen siehst du hier den Verlauf.')];
+  const ps = panels(activeSymptoms()).filter((p, i) => i < 3 || list.some(e => num(p.get(e))));
+  const read = el('div', { className: 'readout', 'aria-live': 'polite' });
+  const open = d => { day = d; view = 'heute'; render(); };
+  const c = chart(byDate, ps, from, to, d => {
+    const e = byDate.get(d);
+    read.replaceChildren(el('div', { className: 'row' }, el('strong', {}, fmtDay(d) + (e?.crash ? ' · Crash' : '')), button('Öffnen', () => open(d), 'link')),
+      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'));
+  });
+  c.select(list[0].date);
+  const row = e => el('tr', {}, el('th', { scope: 'row' }, button(fmtDay(e.date), () => open(e.date), 'link')), el('td', {}, de(e.energy)), el('td', {}, de(e.sleepQ)), el('td', {}, de(load(e))), el('td', {}, e.crash ? 'ja' : ''));
+  const body = el('tbody', {}, list.slice(0, 10).map(row));
+  const all = list.length > 10 ? button(`Alle ${list.length} Einträge zeigen`, () => { body.replaceChildren(...list.map(row)); all.remove(); }) : null;
+  return [...head, read, el('p', { className: 'legend' }, el('span', { className: 'swatch' }), 'Crash-Tag. Tippe in das Diagramm, um einen Tag zu sehen.'), c.svg,
+    el('p', { className: 'hint' }, 'Belastung ist die Summe aus körperlicher, geistiger und sozialer Aktivität, je 0 bis 3. Sieh dir die ein bis drei Tage vor einem Crash an. Ein zeitlicher Zusammenhang ist noch kein Beweis.'),
+    el('table', {}, el('thead', {}, el('tr', {}, ['Tag', 'Energie', 'Schlaf', 'Belastung', 'Crash'].map(t => el('th', { scope: 'col' }, t)))), body), all];
+}
+
+// --- Bericht ---
+function viewReport() {
+  reportState ??= { from: addDays(today(), -89), to: today(), name: '', withNotes: false };
+  const r = reportState, box = el('div', { className: 'preview' });
+  const refresh = () => {
+    if (!isDate(r.from) || !isDate(r.to) || r.from > r.to || diffDays(r.from, r.to) > 730) { box.replaceChildren(el('p', {}, 'Bitte einen Zeitraum von höchstens zwei Jahren wählen, bei dem „von“ vor „bis“ liegt.')); make.disabled = true; return; }
+    const s = summarize(byDate, settings.symptoms, r.from, r.to); make.disabled = !s.filled;
+    const rows = [['Tage eingetragen', `${s.filled} von ${s.total}`], ['Crash-Tage', `${s.crashDays} in ${s.phases.length} ${s.phases.length === 1 ? 'Phase' : 'Phasen'}`], ['Energie im Mittel', de(s.energy.avg)], ['Schlafqualität im Mittel', de(s.sleepQ.avg)], ...s.symptoms.map(x => [`${x.name} im Mittel`, de(x.avg)])];
+    box.replaceChildren(...(s.filled ? [el('dl', {}, rows.map(([a, b]) => el('div', {}, el('dt', {}, a), el('dd', {}, b))))] : [el('p', {}, 'In diesem Zeitraum gibt es keine Einträge.')]));
+  };
+  const make = button('PDF erstellen', () => {
+    try {
+      const blob = buildReport({ sum: summarize(byDate, settings.symptoms, r.from, r.to), byDate, name: r.name.trim(), everyday: settings.everyday, withNotes: r.withNotes });
+      offerFile(blob, `Verlaufsbericht ${r.from} bis ${r.to}.pdf`, 'Der Bericht ist nicht verschlüsselt. Teile ihn nur mit Personen, die ihn sehen sollen.');
+    } catch (e) { console.error(e); say('Der Bericht konnte nicht erstellt werden.'); }
+  }, 'primary wide');
+  const date = k => el('input', { type: 'date', value: r[k], max: today(), onchange: e => { r[k] = e.target.value; refresh(); } });
+  const presets = [[30, '30 Tage'], [90, '90 Tage'], [180, '6 Monate']], cur = r.to === today() ? diffDays(r.from, r.to) + 1 : 0;
+  refresh();
+  return [el('h1', {}, 'Arztbericht'), el('p', { className: 'lead' }, 'Fasst einen Zeitraum kompakt als PDF zusammen.'),
+    seg(presets, cur, n => { r.to = today(); r.from = addDays(r.to, 1 - n); render(false); }, 'Zeitraum'),
+    el('div', { className: 'pair' }, field('Von', date('from')), field('Bis', date('to'))), box,
+    field('Was geht im Alltag nicht mehr oder nur eingeschränkt?', el('textarea', { rows: 4, maxLength: 600, value: settings.everyday, oninput: e => saveSettings({ everyday: e.target.value }) }), 'Wird gespeichert und in jeden Bericht übernommen.'),
+    field('Name für den Bericht (freiwillig)', el('input', { type: 'text', maxLength: 60, value: r.name, autocomplete: 'off', oninput: e => { r.name = e.target.value; } }), 'Wird nicht gespeichert.'),
+    el('label', { className: 'check' }, el('input', { type: 'checkbox', checked: r.withNotes, onchange: e => { r.withNotes = e.target.checked; } }), 'Persönliche Notizen aufnehmen'), make];
+}
+
+// --- Backup ---
+function backupDialog() {
+  dialog('Backup machen', close => {
+    const a = el('input', { type: 'password', autocomplete: 'new-password' }), b = el('input', { type: 'password', autocomplete: 'new-password' }), err = el('p', { className: 'error', role: 'alert' });
+    const go = button('Backup erstellen', async () => {
+      if (a.value.length < 8) { err.textContent = 'Bitte mindestens 8 Zeichen verwenden.'; return; }
+      if (a.value !== b.value) { err.textContent = 'Die Passwörter sind nicht gleich.'; return; }
+      go.disabled = true; go.textContent = 'Wird verschlüsselt …';
+      try {
+        const text = await encrypt(sorted(), settings, a.value);
+        offerFile(new Blob([text], { type: 'application/json' }), `tagebuch-backup-${today()}.json`, 'Lege die Datei an einem Ort ab, der nicht nur auf diesem Handy ist, zum Beispiel in iCloud Drive.', async () => { if (!demo) await saveSettings({ lastBackup: Date.now() }); render(false); });
+      } catch (e) { console.error(e); err.textContent = 'Das Backup konnte nicht erstellt werden.'; go.disabled = false; go.textContent = 'Backup erstellen'; }
+    }, 'primary');
+    return [el('p', {}, 'Die Datei wird mit einem Passwort verschlüsselt. Ohne das Passwort kann sie niemand öffnen, auch du nicht. Bewahre es gut auf.'), field('Passwort', a), field('Passwort wiederholen', b), err, el('div', { className: 'actions' }, button('Abbrechen', close), go)];
+  });
+}
+function restoreDialog() {
+  dialog('Backup einspielen', close => {
+    const f = el('input', { type: 'file' }), p = el('input', { type: 'password', autocomplete: 'off' }), err = el('p', { className: 'error', role: 'alert' });
+    const go = button('Einspielen', async () => {
+      if (!f.files[0]) { err.textContent = 'Bitte zuerst die Datei auswählen.'; return; }
+      go.disabled = true; err.textContent = '';
+      try {
+        const d = await decrypt(await f.files[0].text(), p.value), list = merge([...byDate.values()], d.entries);
+        await store.putEntries(list); list.forEach(e => byDate.set(e.date, e));
+        const known = new Set(settings.symptoms.map(s => s.id)); let room = MAX_SYMPTOMS - activeSymptoms().length;
+        const added = d.symptoms.filter(s => !known.has(s.id)).map(s => s.hidden || room-- > 0 ? s : { ...s, hidden: true });
+        await saveSettings({ symptoms: [...settings.symptoms, ...added], everyday: settings.everyday || d.everyday, setupDone: true });
+        close(); render(); say(list.length === 1 ? '1 Tag übernommen.' : `${list.length} Tage übernommen.`);
+      } catch (e) { err.textContent = e.message || 'Das hat nicht geklappt.'; go.disabled = false; }
+    }, 'primary');
+    return [el('p', {}, 'Vorhandene Einträge bleiben erhalten. Gibt es einen Tag doppelt, gilt die zuletzt geänderte Fassung.'), field('Backup-Datei', f), field('Passwort', p), err, el('div', { className: 'actions' }, button('Abbrechen', close), go)];
+  });
+}
+
+// --- Einstellungen ---
+const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
+function viewMore() {
+  const act = activeSymptoms(), hidden = settings.symptoms.filter(s => s.hidden);
+  const set = (id, patch) => saveSettings({ symptoms: settings.symptoms.map(s => s.id === id ? { ...s, ...patch } : s) });
+  const add = el('input', { type: 'text', maxLength: 40, placeholder: 'Neue Beschwerde', 'aria-label': 'Neue Beschwerde', autocomplete: 'off' });
+  const addIt = async () => { const n = add.value.trim(); if (!n) { add.focus(); return; } await saveSettings({ symptoms: [...settings.symptoms, { id: newId(), name: n }] }); render(false); };
+  return [el('h1', {}, 'Einstellungen'),
+    el('section', {}, el('h2', {}, 'Beschwerden'), el('p', { className: 'hint' }, `Bis zu ${MAX_SYMPTOMS}. Weniger ist leichter durchzuhalten. Für etwas Neues bitte hinzufügen statt umbenennen, sonst bekommen alte Werte den neuen Namen.`),
+      act.map(s => el('div', { className: 'edit' }, el('input', { type: 'text', value: s.name, maxLength: 40, 'aria-label': 'Name der Beschwerde', onchange: e => { const n = e.target.value.trim(); if (n) set(s.id, { name: n }); else e.target.value = s.name; } }), button('Ausblenden', async () => { await set(s.id, { hidden: true }); render(false); }))),
+      act.length < MAX_SYMPTOMS ? el('div', { className: 'edit' }, add, button('Hinzufügen', addIt)) : null,
+      hidden.length ? el('details', {}, el('summary', {}, `Ausgeblendet (${hidden.length})`), hidden.map(s => el('div', { className: 'edit' }, el('span', {}, s.name), button('Einblenden', async () => { if (activeSymptoms().length >= MAX_SYMPTOMS) { say(`Höchstens ${MAX_SYMPTOMS} gleichzeitig.`); return; } await set(s.id, { hidden: false }); render(false); })))) : null),
+    el('section', {}, el('h2', {}, 'Backup'), el('p', {}, settings.lastBackup ? `Letztes Backup: ${new Date(settings.lastBackup).toLocaleDateString('de-DE')}` : 'Noch kein Backup gemacht.'),
+      el('p', { className: 'hint' }, 'Die Einträge liegen nur auf diesem Gerät. Wird die App oder werden die Safari-Daten gelöscht, sind sie ohne Backup weg.'),
+      el('div', { className: 'stack' }, button('Backup machen', backupDialog, 'primary'), button('Backup einspielen', restoreDialog),
+        button('Als Tabelle exportieren', () => offerFile(new Blob([csv(sorted(), settings.symptoms)], { type: 'text/csv' }), `tagebuch-${today()}.csv`, 'Die Tabelle ist nicht verschlüsselt und enthält alle Einträge samt Notizen.')))),
+    el('section', {}, el('h2', {}, 'Darstellung'), seg([['auto', 'Wie Handy'], ['light', 'Hell'], ['dark', 'Dunkel']], settings.theme, async v => { await saveSettings({ theme: v }); theme(); render(false); }, 'Darstellung')),
+    el('section', {}, el('h2', {}, 'Ausprobieren und Löschen'),
+      el('div', { className: 'stack' }, button(demo ? 'Beispielansicht verlassen' : 'Mit Beispieldaten ansehen', () => { location.href = demo ? './' : './?demo=1'; }),
+        demo ? null : button('Alle Daten auf diesem Gerät löschen', () => confirmBox('Wirklich alles löschen?', `${byDate.size} Einträge und alle Einstellungen werden von diesem Gerät gelöscht. Ohne Backup lassen sie sich nicht wiederherstellen.`, 'Alles löschen', async () => { await store.clear(); settings = { ...DEFAULTS }; byDate.clear(); view = 'heute'; theme(); render(); }), 'danger')))];
+}
+
+// --- Erster Start ---
+function viewSetup() {
+  if (isIOS && !installed && !setupAnyway) return [el('h1', {}, 'Zuerst auf den Homescreen'),
+    el('p', { className: 'lead' }, 'Die App vom Homescreen und Safari speichern getrennt. Leg sie deshalb ab, bevor du etwas einträgst.'),
+    el('ol', {}, el('li', {}, 'Diese Seite in Safari öffnen und auf „Teilen“ tippen'), el('li', {}, '„Zum Home-Bildschirm“ wählen'), el('li', {}, 'Die App über das neue Symbol öffnen')),
+    el('div', { className: 'stack' }, button('Mit Beispieldaten ansehen', () => { location.href = './?demo=1'; }, 'primary'), button('Trotzdem in Safari nutzen', () => { setupAnyway = true; render(); }))];
+  const inputs = ['Zum Beispiel Kopfschmerzen', '', ''].map((p, i) => el('input', { type: 'text', maxLength: 40, placeholder: p, 'aria-label': `Beschwerde ${i + 1}`, autocomplete: 'off' }));
+  return [el('h1', {}, 'Was möchtest du beobachten?'), el('p', { className: 'lead' }, 'Trag bis zu drei Beschwerden ein. Energie, Schlaf und Aktivität sind schon dabei. Du kannst alles später ändern.'),
+    el('div', { className: 'stack' }, inputs, button('Loslegen', async () => { await saveSettings({ symptoms: inputs.map(i => i.value.trim()).filter(Boolean).map(name => ({ id: newId(), name })), setupDone: true }); render(); }, 'primary'), button('Backup einspielen', restoreDialog)),
+    el('p', { className: 'hint' }, 'Deine Einträge bleiben auf diesem Gerät. Es gibt kein Konto und keinen Server.')];
+}
+let setupAnyway = false;
+
+const VIEWS = { heute: ['Eintragen', viewToday], verlauf: ['Verlauf', viewHistory], bericht: ['Bericht', viewReport], mehr: ['Mehr', viewMore] };
+function render(top = true) {
+  const setup = !settings.setupDone;
+  main.replaceChildren(...(demo ? [el('p', { className: 'demo' }, 'Beispieldaten, frei erfunden. Nichts wird gespeichert. ', el('a', { href: './' }, 'Beenden'))] : []), ...(setup ? viewSetup() : VIEWS[view][1]()).filter(Boolean));
+  const nav = document.getElementById('nav'); nav.hidden = setup;
+  nav.replaceChildren(...Object.entries(VIEWS).map(([k, [t]]) => { const b = button(t, () => { view = k; if (k === 'heute') day = today(); render(); }); if (k === view) b.setAttribute('aria-current', 'page'); return b; }));
+  if (top) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
+}
+// Bleibt die App über Mitternacht offen, springt „Heute“ beim nächsten Öffnen auf den neuen Tag.
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden || !settings) return;
+  const t = today(); if (t === lastToday) return;
+  const was = lastToday; lastToday = t; reportState = null;
+  if (day === was) { day = t; if (!document.getElementById('dialog').open) render(); }
+});
+
+try {
+  if (demo) { const d = demoData(); store = memoryStore(d.entries, d.settings); } else store = await openStore();
+  settings = await store.settings(); byDate = new Map((await store.entries()).map(e => [e.date, e]));
+  theme(); render();
+} catch (e) {
+  console.error(e);
+  main.replaceChildren(el('h1', {}, 'Der Speicher ist nicht erreichbar'), el('p', {}, 'Schließe die App ganz und öffne sie neu. Im privaten Modus von Safari kann die App nichts speichern.'));
+}
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(e => console.warn('Offline-Modus nicht verfügbar', e));

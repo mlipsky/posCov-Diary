@@ -1,0 +1,7 @@
+# Niemals echte Einträge einchecken
+tagebuch-backup-*
+tagebuch-*.csv
+*.csv
+*.pdf
+.DS_Store
+node_modules/
