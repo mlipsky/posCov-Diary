@@ -6,6 +6,7 @@ import { encrypt, decrypt, merge, mergeMeds, csv } from '../js/backup.js';
 import { medsIn, medEvents } from '../js/meds.js';
 import { cleanPem, crashText } from '../js/crash.js';
 import { suggest, cleanDid } from '../js/did.js';
+import { ics, phase, startAt, end, leave, cleanWin } from '../js/window.js';
 import { cleanEntry } from '../js/store.js';
 const m = l => new Map(l.map(e => [e.date, e]));
 test('Datum über Zeitumstellung und Jahreswechsel', () => {
@@ -71,4 +72,12 @@ test('Tätigkeiten: aufräumen und vorschlagen', () => {
   assert.deepEqual(suggest(l, '2026-04-03'), ['kochen', 'Lesen', 'Arzt']);
   assert.deepEqual(suggest(l, '2026-04-03', 'URA'), ['Uralt']);
   assert.ok(hasContent({ date: '2026-04-01', did: ['Arzt'] }));
+});
+test('Zeitfenster: Phasen, Mitternacht, Kalenderdatei', () => {
+  const s = new Date(2026, 0, 5, 15, 0).getTime(), w = { id: 'a', s, m: 45, n: 'Geheim' }, t = n => s + n * 60000;
+  assert.deepEqual([-1, 0, 34, 35, 44, 45].map(n => phase(w, t(n))), ['vorher', 'laeuft', 'laeuft', 'abschied', 'abschied', 'vorbei']);
+  const late = new Date(2026, 0, 5, 23, 50).getTime(); assert.equal(startAt('00:15', late), new Date(2026, 0, 6, 0, 15).getTime()); assert.equal(startAt('23:45', late), new Date(2026, 0, 5, 23, 45).getTime());
+  const f = ics(w, t(-5)); assert.equal(f.match(/BEGIN:VEVENT/g).length, 2); assert.ok(!f.includes('Geheim')); assert.ok(f.includes('DTSTART:' + new Date(leave(w)).toISOString().slice(0, 19).replace(/[-:]/g, '') + 'Z'));
+  assert.equal(ics(w, t(40)).match(/BEGIN:VEVENT/g).length, 1); assert.equal(end(w), t(45));
+  assert.equal(cleanWin([{ id: 'a', s, m: 2 }, { id: '<', s, m: 30 }]), undefined); assert.deepEqual(cleanWin([{ ...w, a: 70, x: 1 }]), [{ ...w, a: 70 }]);
 });

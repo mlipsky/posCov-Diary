@@ -43,6 +43,7 @@ Am Anfang `git pull`, am Ende `git add -A`, `git commit -m "Was sich geändert h
 | `js/stats.js` | Auswertung: Belastung, Crash-Phasen, Mittelwerte |
 | `js/crash.js` | Freiwillige Crash-Details |
 | `js/did.js` | Tätigkeiten des Tages und Vorschläge |
+| `js/window.js` | Zeitfenster für Treffen, Kalenderdatei |
 | `js/meds.js` | Medikamentenliste und ihre Änderungen |
 | `js/chart.js` | Diagramm im Verlauf |
 | `js/report.js`, `js/pdf.js` | Arztbericht |
@@ -53,7 +54,7 @@ Am Anfang `git pull`, am Ende `git add -A`, `git commit -m "Was sich geändert h
 
 ## Grenzen
 
-- Keine Daten von Uhr oder Apple Health, keine Erinnerungen. Dafür bräuchte es eine native App oder einen Server.
+- Keine Daten von Uhr oder Apple Health. Die App kann nicht selbst klingeln, Zeitfenster erinnern über den Kalender. Dafür bräuchte es eine native App oder einen Server.
 - Einträge sind in der App nicht extra gesperrt. Schutz bietet der Gerätecode.
 - Alle Seiten unter derselben `github.io`-Adresse teilen sich den Browserspeicher. Andere eigene Projekte dort sollten keinen fremden Code laden.
 - Der Ratgeber ist allgemein gehalten und noch nicht ärztlich gegengelesen. Vor einer öffentlichen Verteilung nachholen und Quellen neu prüfen.

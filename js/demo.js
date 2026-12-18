@@ -18,6 +18,7 @@ export function demoData(days = 180) {
       pulse: clamp((crash ? 74 : 65) + rnd() * 6, 50, 100), ...(big ? { note: 'Beispielnotiz: längerer Termin, danach Pause.' } : {}),
       ...(crash ? { pem: { sev: 1 + i % 3, dur: 'tag', ...(first ? { onset: ['folgetag', 'stunden', 'spaeter'][i % 3], types: [['phys'], ['ment', 'sens'], ['phys', 'emo']][i % 3] } : {}) } } : {}),
       did: crash ? ['Ausgeruht'] : big ? ['Einkaufen', 'Besuch'] : [['Spaziergang', 'Telefonat'], ['Kochen'], ['Wäsche', 'Kochen'], ['Spaziergang']][i % 4],
+      ...(big ? { win: [{ id: `w${i}`, s: new Date(`${addDays(today(), -i)}T15:00`).getTime(), m: 45, n: 'Besuch', a: 45 + (i % 3) * 25 }] } : {}),
       ...(i === 40 ? { med: 'Beispiel: Erkältung' } : {}), updated: 1 });
   }
   return { entries, settings: { symptoms, meds: [

@@ -2,8 +2,9 @@
 import { isDate } from './dates.js';
 import { cleanPem } from './crash.js';
 import { cleanDid } from './did.js';
+import { cleanWin } from './window.js';
 const DB = 'tagebuch-eintraege';
-export const DEFAULTS = { symptoms: [], meds: [], theme: 'auto', setupDone: false, lastBackup: null, everyday: '' };
+export const DEFAULTS = { symptoms: [], meds: [], theme: 'auto', setupDone: false, lastBackup: null, message: '', everyday: '' };
 export const MAX_SYMPTOMS = 5;
 
 const req = r => new Promise((ok, no) => { r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); });
@@ -43,7 +44,7 @@ export function cleanEntry(e) {
     date: e.date, energy: within(e.energy, 0, 10), sleepQ: within(e.sleepQ, 0, 10), sleepH: within(e.sleepH, 0, 24),
     pulse: within(e.pulse, 20, 250), crash: typeof e.crash === 'boolean' ? e.crash : undefined,
     sym: pick(e.sym, k => ID.test(k), 0, 10), act: pick(e.act, k => ['phys', 'ment', 'soc'].includes(k), 0, 3),
-    pem: e.crash === true ? cleanPem(e.pem) : undefined, did: cleanDid(e.did), med: text(e.med, 500), note: text(e.note, 5000), updated: within(e.updated, 0, 1e14) ?? 0,
+    pem: e.crash === true ? cleanPem(e.pem) : undefined, did: cleanDid(e.did), win: cleanWin(e.win), med: text(e.med, 500), note: text(e.note, 5000), updated: within(e.updated, 0, 1e14) ?? 0,
   };
   return Object.fromEntries(Object.entries(out).filter(([, v]) => v !== undefined));
 }

@@ -11,7 +11,7 @@ export function load(e) {
   return v.length ? v.reduce((a, b) => a + b, 0) : null;
 }
 export const hasContent = e => !!e && (num(e.energy) || num(e.sleepQ) || num(e.sleepH) || num(e.pulse) || load(e) !== null ||
-  typeof e.crash === 'boolean' || !!e.did?.length || !!e.med?.trim() || !!e.note?.trim() || Object.values(e.sym || {}).some(num));
+  typeof e.crash === 'boolean' || !!e.did?.length || !!e.win?.length || !!e.med?.trim() || !!e.note?.trim() || Object.values(e.sym || {}).some(num));
 
 export function describe(values) {
   const v = values.filter(num);

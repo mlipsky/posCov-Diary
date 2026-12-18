@@ -135,7 +135,14 @@ article > :last-child { margin-bottom: 0; }
 figure { margin: 12px 0; }
 .scheme { margin: 0 0 4px; border: 1px solid var(--edge); }
 .scheme .energy { stroke: var(--ink); }
-.did { margin-bottom: 18px; }
+.did { margin-bottom: 12px; }
+.win { border: 2px solid var(--accent); }
+.win p { margin-bottom: 4px; }
+.until { font-size: 1.5rem; font-weight: 650; line-height: 1.2; }
+.win .edit { margin: 10px 0 0; }
+h3 { font-size: 1.05rem; margin: 18px 0 6px; }
+.stack:empty { display: none; }
 .did .edit { margin: 10px 0 0; }
 .chips button { max-width: 100%; overflow-wrap: anywhere; text-align: left; }
 @media (max-width: 340px) { .seg { grid-template-columns: repeat(auto-fit, minmax(min(100%, 3.3em), 1fr)); } }
+.choice + .field, section > div + .hint { margin-top: 14px; }

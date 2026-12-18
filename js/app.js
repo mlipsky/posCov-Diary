@@ -5,6 +5,7 @@ import { LEVELS, ACTS, hasContent, load, num, summarize, previous, comparable, d
 import { medsIn, medEvents, medLabel } from './meds.js';
 import { SEVERITY, DURATION, ONSET, TYPES, crashText, cleanPem } from './crash.js';
 import { suggest, cleanDid, tidy, same, MAX_DID } from './did.js';
+import { clock, end, leave, phase, left, startAt, winText, ics, MAX_WIN, DEFAULT_MESSAGE } from './window.js';
 import { chart, panels } from './chart.js';
 import { encrypt, decrypt, merge, mergeMeds, csv } from './backup.js';
 import { CARDS, CHECKED, sourcesOf } from './guide.js';
@@ -59,6 +60,71 @@ function crashDetails(date) {
   // Versehentlich „Nein“ getippt? Solange der Tag offen ist, kommen die Details mit „Ja“ zurück.
   return { box, toggle: v => { save(date, { crash: v, pem: v ? kept : undefined }); show(); } };
 }
+// --- Zeitfenster ---
+const putWin = (date, list) => { save(date, { win: list.length ? list : undefined }); if (view === 'heute' && day === date) render(false); };
+const winsOf = date => byDate.get(date)?.win || [];
+const setWin = (date, w) => putWin(date, winsOf(date).map(x => x.id === w.id ? w : x));
+const dropWin = (date, id) => putWin(date, winsOf(date).filter(x => x.id !== id));
+function planDialog(date) {
+  dialog('Zeitfenster planen', close => {
+    const now = Date.now(), soon = new Date(Math.ceil(now / 3e5) * 3e5), err = el('p', { className: 'error', role: 'alert' });
+    const name = el('input', { type: 'text', maxLength: 40, autocomplete: 'off' }), at = el('input', { type: 'time', value: `${String(soon.getHours()).padStart(2, '0')}:${String(soon.getMinutes()).padStart(2, '0')}` });
+    const own = el('input', { type: 'text', inputMode: 'numeric', autocomplete: 'off' }); let mins;
+    const pick = choice({ label: 'Wie lange möchtest du?', cls: 'wrap', options: [15, 30, 45, 60, 90, 120].map(n => [n, `${n} Min.`]), onchange: v => { mins = v; own.value = ''; } });
+    own.addEventListener('input', () => { mins = undefined; pick.querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', 'false')); });
+    const ok = () => {
+      const m = own.value.trim() ? parseNumber(own.value, 5, 720) : mins;
+      if (!Number.isInteger(m)) { err.textContent = own.value.trim() ? 'Bitte ganze Minuten von 5 bis 720 eintragen.' : 'Bitte eine Dauer wählen.'; return; }
+      if (!/^\d\d:\d\d/.test(at.value)) { err.textContent = 'Bitte einen Beginn eintragen.'; return; }
+      const w = { id: newId(), s: startAt(at.value, Date.now()), m, ...(name.value.trim() ? { n: name.value.trim() } : {}) };
+      if (end(w) <= Date.now()) { err.textContent = 'Dieses Zeitfenster ist schon vorbei.'; return; }
+      putWin(date, [...winsOf(date), w]); winDialog(w);
+    };
+    return [field('Was hast du vor? (freiwillig)', name), field('Beginn', at), pick, field('Oder eigene Dauer in Minuten', own), err, el('div', { className: 'actions' }, button('Abbrechen', close), button('Weiter', ok, 'primary'))];
+  });
+}
+function winDialog(w) {
+  dialog(`${clock(w.s)} bis ${clock(end(w))} Uhr`, close => {
+    const stop = clock(end(w)), text = el('textarea', { rows: 4, maxLength: 300, value: (settings.message || DEFAULT_MESSAGE).replaceAll('{ende}', stop), onchange: e => saveSettings({ message: e.target.value.trim().replaceAll(stop, '{ende}') }) });
+    const send = async () => {
+      const t = text.value.trim(); if (!t) return;
+      try { if (navigator.share) await navigator.share({ text: t }); else { await navigator.clipboard.writeText(t); say('Nachricht kopiert.'); } }
+      catch (e) { if (e.name !== 'AbortError') say('Das hat nicht geklappt. Du kannst den Text markieren und kopieren.'); }
+    };
+    const remind = () => offerFile(new Blob([ics(w, Date.now())], { type: 'text/calendar' }), 'zeitfenster.ics', 'Öffne die Datei mit dem Kalender und füge die Termine hinzu. Erst dann erinnert dich dein Handy.', () => winDialog(w));
+    return [el('h3', {}, 'Erinnern lassen'), el('p', {}, leave(w) > Date.now() ? `Um ${clock(leave(w))} Uhr zum Verabschieden und um ${stop} Uhr am Ende. Die App selbst kann nicht klingeln.` : `Um ${stop} Uhr am Ende. Die App selbst kann nicht klingeln.`),
+      el('div', { className: 'stack' }, button('In den Kalender', remind, 'primary')), el('p', { className: 'hint' }, 'Klappt das nicht, stell dir zu diesen Zeiten Wecker.'),
+      el('h3', {}, 'Vorher Bescheid sagen'), field('Deine Nachricht', text), el('div', { className: 'stack' }, button('Nachricht teilen', send)), el('div', { className: 'actions' }, button('Fertig', () => { close(); scrollTo(0, 0); }))];
+  });
+}
+/** Karte oben auf der Seite: läuft gerade, kommt noch, oder die eine Frage danach. */
+function winCard(date, w) {
+  const box = el('section', { className: 'win' }), name = w.n || 'Treffen'; let last;
+  const paint = () => {
+    const now = Date.now(), p = phase(w, now);
+    if (p === 'vorbei') {
+      if (last === p) return; last = p;
+      const own = el('input', { type: 'text', inputMode: 'numeric', autocomplete: 'off', 'aria-label': 'Dauer in Minuten', placeholder: 'Minuten' }), done = a => setWin(date, { ...w, a });
+      box.replaceChildren(el('h2', {}, `${name}: Wie lange war es wirklich?`), el('p', { className: 'hint' }, `Geplant waren ${w.m} Minuten. Nur für deinen Überblick.`),
+        el('div', { className: 'chips' }, button('wie geplant', () => done(w.m)), ...[15, 30, 60].map(n => button(`${n} Min. länger`, () => done(w.m + n))), button('fand nicht statt', () => dropWin(date, w.id))),
+        el('div', { className: 'edit' }, own, button('Eintragen', () => { const v = parseNumber(own.value, 1, 1440); if (Number.isInteger(v)) done(v); else say('Bitte ganze Minuten eintragen.'); })));
+      return;
+    }
+    const line = p === 'vorher' ? `beginnt in ${left(w.s, now)}` : p === 'abschied' ? `Zeit zum Verabschieden, noch ${left(end(w), now)}` : `noch ${left(end(w), now)}`;
+    if (last === p) { box.querySelector('.left').textContent = line; return; } last = p;
+    box.replaceChildren(el('p', { className: 'label' }, name), el('p', { className: 'until' }, p === 'vorher' ? `${clock(w.s)} bis ${clock(end(w))} Uhr` : `bis ${clock(end(w))} Uhr`), el('p', { className: 'left' }, line),
+      el('div', { className: 'actions' }, button('Erinnerung, Nachricht', () => winDialog(w)), p === 'vorher' ? button('Löschen', () => dropWin(date, w.id)) : button('Jetzt beenden', () => setWin(date, { ...w, a: Math.max(1, Math.round((Date.now() - w.s) / 60000)) }))));
+  };
+  paint();
+  const t = setInterval(() => { if (box.isConnected) paint(); else clearInterval(t); }, 10000);
+  return box;
+}
+function winList(date) {
+  const done = winsOf(date).filter(w => w.a);
+  return el('div', { className: 'stack' }, done.map(w => button([winText(w), el('span', {}, 'Antippen zum Ändern')], () => dialog(w.n || 'Treffen', close => [el('p', {}, winText(w)),
+    el('div', { className: 'actions' }, button('Schließen', close), button('Dauer ändern', () => { close(); const { a, ...open } = w; setWin(date, open); }), button('Löschen', () => { close(); dropWin(date, w.id); }, 'danger'))]), 'med')),
+    date === today() && winsOf(date).length < MAX_WIN ? button('Zeitfenster für ein Treffen planen', () => planDialog(date)) : null);
+}
 /** Tätigkeiten des Tages. Chips sind Vorschläge aus früheren Tagen, Antippen trägt sie ein oder nimmt sie zurück. */
 function didBox(date) {
   const chips = el('div', { className: 'chips' }), all = () => [...byDate.values()], mine = () => byDate.get(date)?.did || [];
@@ -97,6 +163,7 @@ function viewToday() {
   const due = !demo && byDate.size >= 7 && (age === null || age >= 14);
   return [
     el('header', { className: 'day' }, prev, el('div', { className: 'daytitle' }, el('h1', {}, isToday ? 'Heute' : fmtLong(date)), isToday ? el('p', {}, fmtLong(date)) : button('Zu heute', () => go(today()), 'link')), next),
+    ...winsOf(date).filter(w => !w.a).map(w => winCard(date, w)),
     el('section', {},
       slider({ label: 'Energie', low: 'leer', high: 'voll', value: e.energy, onchange: v => save(date, { energy: v }) }),
       choice({ label: 'Crash', cls: 'crashchoice', options: [[false, 'Nein'], [true, 'Ja']], value: e.crash, onchange: crash.toggle }), crash.box,
@@ -104,7 +171,7 @@ function viewToday() {
     el('section', {}, el('h2', {}, 'Schlaf'), slider({ label: 'Qualität der letzten Nacht', low: 'schlecht', high: 'erholsam', value: e.sleepQ, onchange: v => save(date, { sleepQ: v }) })),
     el('section', {}, el('h2', {}, 'Beschwerden'), syms.map(s => slider({ label: s.name, low: 'keine', high: 'sehr stark', value: e.sym?.[s.id], onchange: v => saveIn(date, 'sym', s.id, v) })),
       syms.length ? null : button('Beschwerden festlegen', () => { view = 'mehr'; render(); })),
-    el('section', {}, el('h2', {}, 'Aktivität'), didBox(date), el('p', { className: 'hint' }, 'Wie anstrengend war der Tag für dich? Es zählt, wie viel Kraft es gekostet hat, nicht wie lange es gedauert hat.'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
+    el('section', {}, el('h2', {}, 'Aktivität'), didBox(date), winList(date), el('p', { className: 'hint' }, 'Wie anstrengend war der Tag für dich? Es zählt, wie viel Kraft es gekostet hat, nicht wie lange es gedauert hat.'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
     el('details', { open: more }, el('summary', {}, 'Mehr eintragen'),
       el('div', { className: 'pair' }, field('Schlaf in Stunden', numberInput(e.sleepH, 0, 24, 'decimal', v => save(date, { sleepH: v }))), field('Ruhepuls', numberInput(e.pulse, 20, 250, 'numeric', v => save(date, { pulse: v })))),
       field('Besonderes', el('textarea', { rows: 2, maxLength: 500, value: e.med || '', oninput: ev => save(date, { med: ev.target.value || undefined }) }), 'Termine, Infekte, einmalige Medikamente. Steht im Arztbericht. Dauerhafte Medikamente trägst du unter „Mehr“ ein.'),
@@ -128,7 +195,7 @@ function viewHistory() {
   const c = chart(byDate, ps, from, to, events, d => {
     const e = byDate.get(d);
     read.replaceChildren(el('div', { className: 'row' }, el('strong', {}, fmtDay(d) + (e?.crash ? ' · Crash' : '')), button('Öffnen', () => open(d), 'link')),
-      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'), ...(e?.did ? [el('p', {}, `Gemacht: ${e.did.join(', ')}`)] : []), ...(e?.crash && e.pem ? [el('p', {}, crashLine(e.pem))] : []), ...events.filter(v => v.date === d).map(v => el('p', {}, v.text)));
+      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'), ...(e?.did ? [el('p', {}, `Gemacht: ${e.did.join(', ')}`)] : []), ...(e?.win ? [el('p', {}, `Zeitfenster: ${e.win.map(winText).join('; ')}`)] : []), ...(e?.crash && e.pem ? [el('p', {}, crashLine(e.pem))] : []), ...events.filter(v => v.date === d).map(v => el('p', {}, v.text)));
   });
   c.select(list[0].date);
   const row = e => el('tr', {}, el('th', { scope: 'row' }, button(fmtDay(e.date), () => open(e.date), 'link')), el('td', {}, de(e.energy)), el('td', {}, de(e.sleepQ)), el('td', {}, de(load(e))), el('td', {}, e.crash ? 'ja' : ''));
