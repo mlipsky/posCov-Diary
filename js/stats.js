@@ -11,7 +11,7 @@ export function load(e) {
   return v.length ? v.reduce((a, b) => a + b, 0) : null;
 }
 export const hasContent = e => !!e && (num(e.energy) || num(e.sleepQ) || num(e.sleepH) || num(e.pulse) || load(e) !== null ||
-  typeof e.crash === 'boolean' || !!e.med?.trim() || !!e.note?.trim() || Object.values(e.sym || {}).some(num));
+  typeof e.crash === 'boolean' || !!e.did?.length || !!e.med?.trim() || !!e.note?.trim() || Object.values(e.sym || {}).some(num));
 
 export function describe(values) {
   const v = values.filter(num);
@@ -19,14 +19,17 @@ export function describe(values) {
   return { n: v.length, avg: v.reduce((a, b) => a + b, 0) / v.length, min: Math.min(...v), max: Math.max(...v) };
 }
 
+// Angaben mehrerer Crash-Tage zusammenführen: stärkster Tag zählt, beim Beginn die erste Angabe.
+const join = (a, b = {}) => ({ sev: Math.max(a.sev || 0, b.sev || 0) || undefined, dur: a.dur ?? b.dur, onset: a.onset ?? b.onset, types: a.types ?? b.types });
 /** Aufeinanderfolgende Crash-Tage bilden eine Phase. Ein Tag ohne Crash-Eintrag beendet sie. */
 export function crashPhases(byDate, from, to) {
   const out = [];
   for (const d of range(from, to)) {
-    if (!byDate.get(d)?.crash) continue;
+    const e = byDate.get(d);
+    if (!e?.crash) continue;
     const last = out.at(-1);
-    if (last && addDays(last.end, 1) === d) { last.end = d; last.days++; }
-    else out.push({ start: d, end: d, days: 1, before: [-3, -2, -1].map(n => load(byDate.get(addDays(d, n)))) });
+    if (last && addDays(last.end, 1) === d) { last.end = d; last.days++; last.pem = join(last.pem, e.pem); }
+    else out.push({ start: d, end: d, days: 1, pem: join({}, e.pem), before: [-3, -2, -1].map(n => load(byDate.get(addDays(d, n)))) });
   }
   // Begann die Phase schon vor dem Zeitraum, ist der erste Tag kein echter Beginn.
   if (out[0]?.start === from && byDate.get(addDays(from, -1))?.crash) out[0].ongoing = true;

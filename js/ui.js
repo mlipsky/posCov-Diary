@@ -56,6 +56,12 @@ export function choice({ label, options, value, onchange, cls = '' }) {
   paint();
   return el('div', { className: `choice ${cls}`, role: 'group', 'aria-labelledby': id }, el('span', { id, className: 'label' }, label), el('div', { className: 'seg' }, buttons));
 }
+/** Mehrfachauswahl: beliebig viele Angaben, nochmaliges Antippen nimmt sie zurück. */
+export function multi({ label, options, value = [], onchange }) {
+  const id = `m${++uid}`, on = new Set(value);
+  const buttons = options.map(([v, t]) => { const b = button(t, () => { if (on.has(v)) on.delete(v); else on.add(v); b.setAttribute('aria-pressed', on.has(v)); onchange([...on]); }); b.setAttribute('aria-pressed', on.has(v)); return b; });
+  return el('div', { className: 'choice', role: 'group', 'aria-labelledby': id }, el('span', { id, className: 'label' }, label), el('div', { className: 'chips' }, buttons));
+}
 export function field(label, input, hint) {
   return el('label', { className: 'field' }, el('span', { className: 'label' }, label), hint ? el('span', { className: 'hint' }, hint) : null, input);
 }

@@ -41,6 +41,8 @@ Am Anfang `git pull`, am Ende `git add -A`, `git commit -m "Was sich geändert h
 | `js/ui.js` | Regler, Auswahl, Fenster, Teilen |
 | `js/store.js` | Speichern auf dem Gerät, Prüfung importierter Daten |
 | `js/stats.js` | Auswertung: Belastung, Crash-Phasen, Mittelwerte |
+| `js/crash.js` | Freiwillige Crash-Details |
+| `js/did.js` | Tätigkeiten des Tages und Vorschläge |
 | `js/meds.js` | Medikamentenliste und ihre Änderungen |
 | `js/chart.js` | Diagramm im Verlauf |
 | `js/report.js`, `js/pdf.js` | Arztbericht |

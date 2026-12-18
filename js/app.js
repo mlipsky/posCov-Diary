@@ -1,8 +1,10 @@
-import { el, button, slider, choice, field, parseNumber, say, dialog, confirmBox, offerFile } from './ui.js';
+import { el, button, slider, choice, multi, field, parseNumber, say, dialog, confirmBox, offerFile } from './ui.js';
 import { openStore, memoryStore, MAX_SYMPTOMS, DEFAULTS } from './store.js';
 import { today, addDays, diffDays, isDate, fmtLong, fmtDay, fmtShort, fmtFull, iso } from './dates.js';
 import { LEVELS, ACTS, hasContent, load, num, summarize, previous, comparable, de } from './stats.js';
 import { medsIn, medEvents, medLabel } from './meds.js';
+import { SEVERITY, DURATION, ONSET, TYPES, crashText, cleanPem } from './crash.js';
+import { suggest, cleanDid, tidy, same, MAX_DID } from './did.js';
 import { chart, panels } from './chart.js';
 import { encrypt, decrypt, merge, mergeMeds, csv } from './backup.js';
 import { CARDS, CHECKED, sourcesOf } from './guide.js';
@@ -37,6 +39,52 @@ function numberInput(value, min, max, mode, oninput) {
   i.addEventListener('blur', () => { if (parseNumber(i.value, min, max) === null) say(`Bitte eine Zahl von ${min} bis ${max} eintragen.`); });
   return i;
 }
+/** Freiwillige Details, nur bei „Crash: Ja“. Fragen zum Beginn stehen nur am ersten Tag einer Phase. */
+function crashDetails(date) {
+  const box = el('div', {});
+  let kept = byDate.get(date)?.pem;
+  const put = patch => { kept = cleanPem({ ...kept, ...patch }); save(date, { pem: kept }); };
+  const show = () => {
+    if (!byDate.get(date)?.crash) { box.replaceChildren(); return; }
+    const before = byDate.get(addDays(date, -1))?.crash, p = kept || {}, first = !before || p.onset || p.types;
+    box.replaceChildren(el('details', { className: 'crashbox', open: !!kept }, el('summary', {}, 'Details zum Crash'),
+      el('p', { className: 'hint' }, 'Freiwillig. Geht auch später, wenn es dir besser geht.'),
+      choice({ label: 'Wie stark?', options: SEVERITY, value: p.sev, onchange: v => put({ sev: v }) }),
+      choice({ label: 'Wie lange an diesem Tag?', options: DURATION, value: p.dur, onchange: v => put({ dur: v }) }),
+      first ? multi({ label: 'Was war davor anstrengend?', options: TYPES, value: p.types, onchange: v => put({ types: v }) }) : null,
+      first ? choice({ label: 'Wann danach ging es los?', cls: 'wrap', options: ONSET, value: p.onset, onchange: v => put({ onset: v }) }) : null,
+      first ? null : el('p', { className: 'hint' }, 'Was davor war, trägst du am ersten Crash-Tag ein.')));
+  };
+  show();
+  // Versehentlich „Nein“ getippt? Solange der Tag offen ist, kommen die Details mit „Ja“ zurück.
+  return { box, toggle: v => { save(date, { crash: v, pem: v ? kept : undefined }); show(); } };
+}
+/** Tätigkeiten des Tages. Chips sind Vorschläge aus früheren Tagen, Antippen trägt sie ein oder nimmt sie zurück. */
+function didBox(date) {
+  const chips = el('div', { className: 'chips' }), all = () => [...byDate.values()], mine = () => byDate.get(date)?.did || [];
+  let shown = [];
+  const put = list => save(date, { did: cleanDid(list) });
+  const input = el('input', { type: 'text', maxLength: 40, placeholder: 'Neue Tätigkeit', autocomplete: 'off', enterKeyHint: 'done', 'aria-label': 'Neue Tätigkeit' });
+  const paint = () => {
+    const q = tidy(input.value), list = q ? suggest(all(), date, q) : shown;
+    chips.replaceChildren(...list.map(t => { const on = mine().some(x => same(x, t)), b = button(t, () => {
+      if (on) put(mine().filter(x => !same(x, t))); else if (mine().length >= MAX_DID) { say(`Höchstens ${MAX_DID} pro Tag.`); return; } else put([...mine(), t]);
+      if (q) { input.value = ''; if (!shown.some(x => same(x, t))) shown = [t, ...shown]; }
+      paint(); [...chips.children].find(c => c.textContent === t)?.focus({ preventScroll: true });
+    }); b.setAttribute('aria-pressed', on); return b; }));
+  };
+  const add = () => {
+    const t = tidy(input.value); if (!t) { input.focus(); return; }
+    if (mine().length >= MAX_DID) { say(`Höchstens ${MAX_DID} pro Tag.`); return; }
+    const known = suggest(all(), date, t, 50).find(x => same(x, t)) || t;
+    put([...mine(), known]); if (!shown.some(x => same(x, known))) shown = [known, ...shown];
+    input.value = ''; paint();
+  };
+  input.addEventListener('input', paint);
+  input.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); add(); } });
+  const tips = suggest(all(), date); shown = [...mine().filter(t => !tips.some(x => same(x, t))), ...tips]; paint();
+  return el('div', { className: 'did', role: 'group', 'aria-label': 'Was hast du gemacht?' }, el('span', { className: 'label' }, 'Was hast du gemacht?'), chips, el('div', { className: 'edit' }, input, button('Hinzufügen', add)));
+}
 function viewToday() {
   const date = day, e = byDate.get(date) || {}, isToday = date === today();
   const go = d => { day = d; render(); };
@@ -44,19 +92,19 @@ function viewToday() {
   const next = button('›', () => go(addDays(date, 1)), 'round'); next.disabled = isToday; next.setAttribute('aria-label', 'Nächster Tag');
   const prev = button('‹', () => go(addDays(date, -1)), 'round'); prev.setAttribute('aria-label', 'Vorheriger Tag');
   const more = !!(num(e.sleepH) || num(e.pulse) || e.med || e.note);
-  const syms = activeSymptoms();
+  const syms = activeSymptoms(), crash = crashDetails(date);
   const age = settings.lastBackup ? diffDays(iso(new Date(settings.lastBackup)), today()) : null;
   const due = !demo && byDate.size >= 7 && (age === null || age >= 14);
   return [
     el('header', { className: 'day' }, prev, el('div', { className: 'daytitle' }, el('h1', {}, isToday ? 'Heute' : fmtLong(date)), isToday ? el('p', {}, fmtLong(date)) : button('Zu heute', () => go(today()), 'link')), next),
     el('section', {},
       slider({ label: 'Energie', low: 'leer', high: 'voll', value: e.energy, onchange: v => save(date, { energy: v }) }),
-      choice({ label: 'Crash', cls: 'crashchoice', options: [[false, 'Nein'], [true, 'Ja']], value: e.crash, onchange: v => save(date, { crash: v }) }),
+      choice({ label: 'Crash', cls: 'crashchoice', options: [[false, 'Nein'], [true, 'Ja']], value: e.crash, onchange: crash.toggle }), crash.box,
       el('p', { className: 'hint' }, 'An schlechten Tagen reichen diese zwei Angaben. Alles wird sofort gespeichert.')),
     el('section', {}, el('h2', {}, 'Schlaf'), slider({ label: 'Qualität der letzten Nacht', low: 'schlecht', high: 'erholsam', value: e.sleepQ, onchange: v => save(date, { sleepQ: v }) })),
     el('section', {}, el('h2', {}, 'Beschwerden'), syms.map(s => slider({ label: s.name, low: 'keine', high: 'sehr stark', value: e.sym?.[s.id], onchange: v => saveIn(date, 'sym', s.id, v) })),
       syms.length ? null : button('Beschwerden festlegen', () => { view = 'mehr'; render(); })),
-    el('section', {}, el('h2', {}, 'Aktivität'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
+    el('section', {}, el('h2', {}, 'Aktivität'), didBox(date), el('p', { className: 'hint' }, 'Wie anstrengend war der Tag für dich? Es zählt, wie viel Kraft es gekostet hat, nicht wie lange es gedauert hat.'), ACTS.map(([k, t]) => choice({ label: t, options: LEVELS.map((l, i) => [i, l]), value: e.act?.[k], onchange: v => saveIn(date, 'act', k, v) }))),
     el('details', { open: more }, el('summary', {}, 'Mehr eintragen'),
       el('div', { className: 'pair' }, field('Schlaf in Stunden', numberInput(e.sleepH, 0, 24, 'decimal', v => save(date, { sleepH: v }))), field('Ruhepuls', numberInput(e.pulse, 20, 250, 'numeric', v => save(date, { pulse: v })))),
       field('Besonderes', el('textarea', { rows: 2, maxLength: 500, value: e.med || '', oninput: ev => save(date, { med: ev.target.value || undefined }) }), 'Termine, Infekte, einmalige Medikamente. Steht im Arztbericht. Dauerhafte Medikamente trägst du unter „Mehr“ ein.'),
@@ -68,6 +116,7 @@ function viewToday() {
 
 // --- Verlauf ---
 const seg = (options, value, onpick, label) => el('div', { className: 'seg', role: 'group', 'aria-label': label }, options.map(([v, t]) => { const b = button(t, () => onpick(v)); b.setAttribute('aria-pressed', v === value); return b; }));
+const crashLine = p => { const t = crashText(p); return ['Crash', [t.sev, t.dur, t.types && `davor: ${t.types}`, t.onset && `begann ${t.onset === 'weiß nicht' ? 'unklar wann' : t.onset}`].filter(Boolean).join(' · ')].join(': '); };
 function viewHistory() {
   const to = today(), from = addDays(to, 1 - span), list = sorted().filter(e => e.date >= from && e.date <= to).reverse();
   const head = [el('h1', {}, 'Verlauf'), seg([[14, '14 Tage'], [30, '30 Tage'], [90, '90 Tage']], span, v => { span = v; render(false); }, 'Zeitraum')];
@@ -79,7 +128,7 @@ function viewHistory() {
   const c = chart(byDate, ps, from, to, events, d => {
     const e = byDate.get(d);
     read.replaceChildren(el('div', { className: 'row' }, el('strong', {}, fmtDay(d) + (e?.crash ? ' · Crash' : '')), button('Öffnen', () => open(d), 'link')),
-      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'), ...events.filter(v => v.date === d).map(v => el('p', {}, v.text)));
+      el('p', {}, e ? ps.map(p => `${p.name} ${de(p.get(e))}`).join(' · ') : 'Kein Eintrag'), ...(e?.did ? [el('p', {}, `Gemacht: ${e.did.join(', ')}`)] : []), ...(e?.crash && e.pem ? [el('p', {}, crashLine(e.pem))] : []), ...events.filter(v => v.date === d).map(v => el('p', {}, v.text)));
   });
   c.select(list[0].date);
   const row = e => el('tr', {}, el('th', { scope: 'row' }, button(fmtDay(e.date), () => open(e.date), 'link')), el('td', {}, de(e.energy)), el('td', {}, de(e.sleepQ)), el('td', {}, de(load(e))), el('td', {}, e.crash ? 'ja' : ''));

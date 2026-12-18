@@ -4,6 +4,8 @@ import { previous, comparable, load, crashPhases, summarize, hasContent } from '
 import { addDays, range, isDate } from '../js/dates.js';
 import { encrypt, decrypt, merge, mergeMeds, csv } from '../js/backup.js';
 import { medsIn, medEvents } from '../js/meds.js';
+import { cleanPem, crashText } from '../js/crash.js';
+import { suggest, cleanDid } from '../js/did.js';
 import { cleanEntry } from '../js/store.js';
 const m = l => new Map(l.map(e => [e.date, e]));
 test('Datum über Zeitumstellung und Jahreswechsel', () => {
@@ -53,4 +55,20 @@ test('Medikamente: Dosisänderung, Ende, unbekannter Beginn', async () => {
   assert.equal((await decrypt(t, 'geheim123')).meds.length, 3);
   const alt = await encrypt([], { symptoms: [], everyday: '' }, 'geheim123'); assert.deepEqual((await decrypt(alt, 'geheim123')).meds, []);
   assert.equal(mergeMeds([{ id: 'a', dose: '1', updated: 2 }], [{ id: 'a', dose: '2', updated: 1 }])[0].dose, '1');
+});
+test('Crash-Details: prüfen, zusammenführen, alte Einträge ohne Details', async () => {
+  assert.equal(cleanPem({ sev: 9, onset: '<b>', types: ['x'] }), undefined);
+  assert.deepEqual(cleanEntry({ date: '2026-01-01', crash: true, pem: { sev: 2, types: ['ment', 'phys', 'x'] } }).pem, { sev: 2, types: ['phys', 'ment'] });
+  assert.equal(cleanEntry({ date: '2026-01-01', crash: false, pem: { sev: 2 } }).pem, undefined);
+  const d = m([{ date: '2026-01-03', crash: true, pem: { sev: 1, onset: 'folgetag', types: ['phys'] } }, { date: '2026-01-04', crash: true, pem: { sev: 3 } }, { date: '2026-01-06', crash: true }]);
+  const p = crashPhases(d, '2026-01-01', '2026-01-10');
+  assert.equal(p[0].pem.sev, 3); assert.equal(crashText(p[0].pem).onset, 'am nächsten Tag'); assert.equal(crashText(p[1].pem).types, '');
+  assert.match(csv([...d.values()], []), /"schwer"/);
+});
+test('Tätigkeiten: aufräumen und vorschlagen', () => {
+  assert.deepEqual(cleanDid([' Einkaufen ', 'einkaufen', 5, '', 'A  B']), ['Einkaufen', 'A B']); assert.equal(cleanDid([]), undefined);
+  const l = [{ date: '2026-01-01', did: ['Uralt'] }, { date: '2026-04-01', did: ['Kochen', 'Arzt'] }, { date: '2026-04-02', did: ['kochen', 'Lesen'] }, { date: '2026-04-09', did: ['Zukunft'] }];
+  assert.deepEqual(suggest(l, '2026-04-03'), ['kochen', 'Lesen', 'Arzt']);
+  assert.deepEqual(suggest(l, '2026-04-03', 'URA'), ['Uralt']);
+  assert.ok(hasContent({ date: '2026-04-01', did: ['Arzt'] }));
 });
