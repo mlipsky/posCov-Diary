@@ -5,6 +5,7 @@ import { LEVELS, ACTS, hasContent, load, num, summarize, previous, comparable, d
 import { medsIn, medEvents, medLabel } from './meds.js';
 import { chart, panels } from './chart.js';
 import { encrypt, decrypt, merge, mergeMeds, csv } from './backup.js';
+import { CARDS, CHECKED, sourcesOf } from './guide.js';
 import { buildReport } from './report.js';
 import { demoData } from './demo.js';
 
@@ -12,7 +13,7 @@ const demo = new URLSearchParams(location.search).get('demo') === '1';
 const installed = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
 const isIOS = /iPhone|iPad|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
 const main = document.getElementById('main');
-let store, settings, byDate, view = 'heute', day = today(), lastToday = day, span = 30, reportState = null;
+let store, settings, byDate, view = 'heute', day = today(), lastToday = day, span = 30, guideCard = null, reportState = null;
 
 const activeSymptoms = () => settings.symptoms.filter(s => !s.hidden);
 const sorted = () => [...byDate.values()].sort((a, b) => a.date < b.date ? -1 : 1);
@@ -193,6 +194,26 @@ function medSection() {
     past.length ? el('details', {}, el('summary', {}, `Beendet (${past.length})`), past.map(item)) : null);
 }
 
+// --- Ratgeber ---
+function pemFigure() {
+  const NS = 'http://www.w3.org/2000/svg', n = (t, a, txt) => { const e = document.createElementNS(NS, t); for (const k in a) e.setAttribute(k, a[k]); if (txt) e.textContent = txt; return e; };
+  const s = n('svg', { viewBox: '0 0 320 150', class: 'chart scheme', role: 'img', 'aria-label': 'Schema: Am Montag ist die Belastung hoch, am Dienstag ist die Energie noch normal, am Mittwoch und Donnerstag sinkt sie stark.' });
+  s.append(n('rect', { x: 160, y: 14, width: 92, height: 106, class: 'crash' }), n('line', { x1: 14, x2: 306, y1: 120, y2: 120, class: 'grid' }), n('rect', { x: 34, y: 62, width: 24, height: 58, rx: 3, class: 'bar' }),
+    n('polyline', { points: '14,46 46,46 106,48 150,56 184,100 226,102 262,82 306,62', class: 'line energy' }),
+    n('text', { x: 64, y: 100, class: 'name' }, 'Belastung'), n('text', { x: 64, y: 36, class: 'name' }, 'Energie'), n('text', { x: 206, y: 30, class: 'name', 'text-anchor': 'middle' }, 'Crash'));
+  ['Mo', 'Di', 'Mi', 'Do', 'Fr'].forEach((t, i) => s.append(n('text', { x: 46 + i * 60, y: 138, class: 'tick', 'text-anchor': 'middle' }, t)));
+  return el('figure', {}, s, el('figcaption', { className: 'hint' }, 'Schema, keine echten Messwerte'));
+}
+function viewGuide() {
+  const card = CARDS.find(c => c.id === guideCard), open = id => { guideCard = id; render(); };
+  if (!card) return [el('h1', {}, 'Ratgeber'), el('p', { className: 'lead' }, 'Kurz und allgemein, für Menschen mit Long oder Post COVID und ihre Angehörigen.'),
+    el('div', { className: 'stack' }, CARDS.map(c => button([c.title, el('span', {}, c.teaser)], () => open(c.id), c.urgent ? 'med urgent' : 'med'))),
+    el('p', { className: 'hint' }, 'Der Ratgeber kennt deine Einträge nicht und ersetzt keine ärztliche Beratung. Die Texte sind aus den genannten Quellen zusammengefasst und noch nicht ärztlich gegengelesen.')];
+  const block = b => b.h ? el('h2', {}, b.h) : b.list ? el('ul', {}, b.list.map(t => el('li', {}, t))) : b.call ? el('a', { className: `call${b.call === '112' ? ' urgent' : ''}`, href: `tel:${b.call}` }, b.text) : b.figure ? pemFigure() : el('p', {}, b.p);
+  return [button('‹ Alle Themen', () => open(null), 'link back'), el('h1', {}, card.title), el('article', {}, card.body.map(block)),
+    el('details', {}, el('summary', {}, 'Quellen'), el('ul', {}, sourcesOf(card).map(([t, url]) => el('li', {}, el('a', { href: url, target: '_blank', rel: 'noopener noreferrer' }, t)))), el('p', { className: 'hint' }, `Zuletzt geprüft am ${CHECKED}. Eigene Zusammenfassung, ergänzt um einzelne praktische Alltagstipps. Ersetzt keine ärztliche Beratung.`))];
+}
+
 // --- Einstellungen ---
 const newId = () => Array.from(crypto.getRandomValues(new Uint8Array(5)), b => b.toString(16).padStart(2, '0')).join('');
 function viewMore() {
@@ -229,12 +250,12 @@ function viewSetup() {
 }
 let setupAnyway = false;
 
-const VIEWS = { heute: ['Eintragen', viewToday], verlauf: ['Verlauf', viewHistory], bericht: ['Bericht', viewReport], mehr: ['Mehr', viewMore] };
+const VIEWS = { heute: ['Eintragen', viewToday], verlauf: ['Verlauf', viewHistory], bericht: ['Bericht', viewReport], ratgeber: ['Ratgeber', viewGuide], mehr: ['Mehr', viewMore] };
 function render(top = true) {
   const setup = !settings.setupDone;
   main.replaceChildren(...(demo ? [el('p', { className: 'demo' }, 'Beispieldaten, frei erfunden. Nichts wird gespeichert. ', el('a', { href: './' }, 'Beenden'))] : []), ...(setup ? viewSetup() : VIEWS[view][1]()).filter(Boolean));
   const nav = document.getElementById('nav'); nav.hidden = setup;
-  nav.replaceChildren(...Object.entries(VIEWS).map(([k, [t]]) => { const b = button(t, () => { view = k; if (k === 'heute') day = today(); render(); }); if (k === view) b.setAttribute('aria-current', 'page'); return b; }));
+  nav.replaceChildren(...Object.entries(VIEWS).map(([k, [t]]) => { const b = button(t, () => { view = k; if (k === 'heute') day = today(); if (k === 'ratgeber') guideCard = null; render(); }); if (k === view) b.setAttribute('aria-current', 'page'); return b; }));
   if (top) { scrollTo(0, 0); main.focus({ preventScroll: true }); }
 }
 // Bleibt die App über Mitternacht offen, springt „Heute“ beim nächsten Öffnen auf den neuen Tag.

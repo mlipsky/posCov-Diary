@@ -45,6 +45,7 @@ Am Anfang `git pull`, am Ende `git add -A`, `git commit -m "Was sich geändert h
 | `js/chart.js` | Diagramm im Verlauf |
 | `js/report.js`, `js/pdf.js` | Arztbericht |
 | `js/backup.js` | Verschlüsseltes Backup, Zusammenführen, CSV |
+| `js/guide.js` | Ratgeber-Texte mit Quellen. `CHECKED` nach jeder Prüfung anpassen |
 | `js/demo.js` | Erfundene Beispieldaten |
 | `sw.js` | Offline-Betrieb. Neue Dateien hier in `FILES` eintragen |
 
@@ -53,4 +54,5 @@ Am Anfang `git pull`, am Ende `git add -A`, `git commit -m "Was sich geändert h
 - Keine Daten von Uhr oder Apple Health, keine Erinnerungen. Dafür bräuchte es eine native App oder einen Server.
 - Einträge sind in der App nicht extra gesperrt. Schutz bietet der Gerätecode.
 - Alle Seiten unter derselben `github.io`-Adresse teilen sich den Browserspeicher. Andere eigene Projekte dort sollten keinen fremden Code laden.
+- Der Ratgeber ist allgemein gehalten und noch nicht ärztlich gegengelesen. Vor einer öffentlichen Verteilung nachholen und Quellen neu prüfen.
 - Die App wertet nur aus, was eingetragen wurde. Sie stellt keine Diagnosen.
